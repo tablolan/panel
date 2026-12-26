@@ -92,8 +92,8 @@ function renderAuth(mode = 'login', note = '') {
   $('#authf').onsubmit = async e => {
     e.preventDefault();
     const email = $('#a-email').value.trim().toLowerCase(), password = $('#a-pass').value;
-    const btn = e.target.querySelector('[type=submit]'); btn.disabled = true;
-    const showErr = m => { $('#autherr').innerHTML = `<div class="msg err">${esc(m)}</div>`; btn.disabled = false; };
+    const btn = e.target.querySelector('[type=submit]'); const label = btn.textContent; btn.disabled = true; btn.textContent = 'Bekle…';
+    const showErr = m => { $('#autherr').innerHTML = `<div class="msg err">${esc(m)}</div>`; btn.disabled = false; btn.textContent = label; };
     if (password.length < 8) return showErr('Şifre en az 8 karakter olmalı.');
     if (mode === 'login') {
       const { error } = await sb.auth.signInWithPassword({ email, password });
@@ -833,5 +833,5 @@ async function boot() {
   route();
 }
 window.addEventListener('hashchange', () => { if (booted) route(); });
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN' && !booted) start(); if (ev === 'SIGNED_OUT') { booted = false; S.me = null; renderAuth(); } });
+sb.auth.onAuthStateChange((ev) => { setTimeout(() => { if (ev === 'SIGNED_IN' && !booted) start(); if (ev === 'SIGNED_OUT') { booted = false; S.me = null; renderAuth(); } }, 0); });
 start();
