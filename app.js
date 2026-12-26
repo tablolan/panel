@@ -242,7 +242,7 @@ function actRow(a) {
 function fieldLabel(table, k) {
   const c = collByTable(table);
   const f = c?.fields.find(f => f.name === k);
-  const base = { sifre: 'şifre', title: 'başlık', description: 'açıklama', status: 'durum', priority: 'öncelik', assignee_id: 'sorumlu', due_date: 'tarih', position: 'sıra', caption: 'açıklama', is_cover: 'kapak' };
+  const base = { completed_at: 'bitiş zamanı', sifre: 'şifre', title: 'başlık', description: 'açıklama', status: 'durum', priority: 'öncelik', assignee_id: 'sorumlu', due_date: 'tarih', position: 'sıra', caption: 'açıklama', is_cover: 'kapak' };
   return f?.label || base[k] || k;
 }
 
@@ -856,6 +856,8 @@ async function exportAll() {
     for (const c of COLLECTIONS) X.utils.book_append_sheet(wb, sheetFromCollection(X, c, await fetchAll(c.table, c.order, c.where)), sheetName(c.label));
     const { data } = await sb.from('tasks').select('*').order('created_at');
     X.utils.book_append_sheet(wb, taskSheet(X, data || []), 'Görevler');
+    const { data: of } = await sb.from('olcu_fiyatlari').select('*').order('sira');
+    X.utils.book_append_sheet(wb, X.utils.json_to_sheet((of || []).map(r => ({ 'Ölçü (cm)': r.ad, ...Object.fromEntries(COST_COLS.map(c => [c[1], r[c[0]]])), 'Toplam maliyet': r.toplam_maliyet, 'Önerilen fiyat': r.onerilen_fiyat, 'Satış fiyatı (elle)': r.satis_fiyati_elle ?? '', 'Kullanılan fiyat': r.kullanilan_fiyat, 'Net kâr': r.net_kar, 'Kâr marjı': r.kar_marji }))), 'Maliyet ve fiyat');
     save(X, wb, 'tablolan_tum_veriler');
   } catch (e) { fail(e); }
 }
