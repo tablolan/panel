@@ -18,7 +18,7 @@ const fmtTime = s => s ? new Date(s).toLocaleString('tr-TR', { day: '2-digit', m
 const uid = () => crypto.randomUUID ? crypto.randomUUID() : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 const coll = key => COLLECTIONS.find(c => c.key === key);
 const collByTable = t => COLLECTIONS.find(c => c.table === t);
-const TABLE_LABELS = { tasks: 'Görev', media: 'Görsel', comments: 'Yorum' };
+const TABLE_LABELS = { tasks: 'Görev', media: 'Görsel', comments: 'Yorum', profiles: 'Üye', olculer: 'Ölçü', ayarlar: 'Fiyat ayarı' };
 const tableLabel = t => collByTable(t)?.single || collByTable(t)?.label || TABLE_LABELS[t] || t;
 
 function toast(msg, err = false) {
@@ -44,6 +44,15 @@ function ask(text, okLabel = 'Evet, sil') {
     const done = v => { wrap.remove(); res(v); };
     wrap.addEventListener('click', e => { if (e.target === wrap || e.target.closest('[data-no]')) done(false); if (e.target.closest('[data-yes]')) done(true); });
   });
+}
+
+function showSecret(title, value, note) {
+  const wrap = document.createElement('div');
+  wrap.className = 'overlay center';
+  wrap.innerHTML = `<div class="dialog" role="dialog"><h3>${esc(title)}</h3><div style="font:600 22px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.05em;padding:10px 12px;background:var(--soft);border-radius:8px;user-select:all">${esc(value)}</div><p class="muted" style="margin:0;font-size:14px">${esc(note)}</p><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-copy>Kopyala</button><button class="btn primary" data-ok>Tamam</button></div></div>`;
+  $('#modal-root').append(wrap);
+  wrap.querySelector('[data-copy]').onclick = async () => { try { await navigator.clipboard.writeText(value); toast('Kopyalandı'); } catch { toast('Kopyalanamadı, elle seç', true); } };
+  wrap.querySelector('[data-ok]').onclick = () => wrap.remove();
 }
 
 // ---------- state ----------
@@ -128,6 +137,7 @@ const NAV = () => [
   { h: 'ekip', label: 'Ekip' },
   ...COLLECTIONS.filter(c => c.group === 'Ekip').map(c => ({ h: 'c-' + c.key, label: c.label, key: c.key })),
   { h: 'hareketler', label: 'Son hareketler' },
+  { h: 'claude', label: 'Claude ile kullanım' },
   { h: 'ayarlar', label: 'Seçenek listeleri' },
   { h: 'profil', label: 'Profilim' },
 ];
@@ -175,6 +185,7 @@ async function route() {
     else if (h === 'profil') await viewProfile(main);
     else if (h === 'maliyet') await viewCosts(main);
     else if (h === 'ayarlar') await viewOptions(main);
+    else if (h === 'claude') viewClaude(main);
     else if (h.startsWith('c-') && coll(h.slice(2))) await viewCollection(main, coll(h.slice(2)));
     else location.hash = '#panel';
   } catch (e) { fail(e); main.innerHTML = `<div class="empty">Bir sorun oldu: ${esc(e.message)}</div>`; }
@@ -231,7 +242,7 @@ function actRow(a) {
 function fieldLabel(table, k) {
   const c = collByTable(table);
   const f = c?.fields.find(f => f.name === k);
-  const base = { title: 'başlık', description: 'açıklama', status: 'durum', priority: 'öncelik', assignee_id: 'sorumlu', due_date: 'tarih', position: 'sıra', caption: 'açıklama', is_cover: 'kapak' };
+  const base = { sifre: 'şifre', title: 'başlık', description: 'açıklama', status: 'durum', priority: 'öncelik', assignee_id: 'sorumlu', due_date: 'tarih', position: 'sıra', caption: 'açıklama', is_cover: 'kapak' };
   return f?.label || base[k] || k;
 }
 
@@ -611,7 +622,7 @@ async function viewTeam(main) {
       return `<div class="list-row">${avatar(p, 'lg')}<div class="grow"><b>${esc(p.full_name)}</b> ${p.role === 'admin' ? '<span class="pill">Yönetici</span>' : ''} ${p.is_active ? '' : '<span class="pill p-acil">Pasif</span>'}
         <div class="muted" style="font-size:13px">${esc(p.title || '')}${p.title ? ' · ' : ''}${esc(p.email)}</div>
         <div class="muted" style="font-size:13px">${mine.length - done} açık görev, ${done} biten</div></div>
-        ${admin && p.id !== S.me.id ? `<div style="display:grid;gap:6px"><button class="btn small" data-role="${p.id}">${p.role === 'admin' ? 'Üye yap' : 'Yönetici yap'}</button><button class="btn small" data-act="${p.id}">${p.is_active ? 'Pasifleştir' : 'Aktifleştir'}</button></div>` : ''}</div>`;
+        ${admin && p.id !== S.me.id ? `<div style="display:grid;gap:6px"><button class="btn small" data-role="${p.id}">${p.role === 'admin' ? 'Üye yap' : 'Yönetici yap'}</button><button class="btn small" data-act="${p.id}">${p.is_active ? 'Pasifleştir' : 'Aktifleştir'}</button><button class="btn small" data-pw="${p.id}">Şifre sıfırla</button></div>` : ''}</div>`;
     }).join('')}</div>
     ${admin ? `<div class="card"><h2 style="margin-bottom:8px">Davet listesi</h2><p class="muted" style="margin-top:0;font-size:14px">Buraya eklenen mail, panelde hesap oluşturunca içeri girebilir. Paneli linkini o kişiye gönder.</p>
       <form id="invf" style="display:flex;gap:8px;flex-wrap:wrap"><input id="inv-email" type="email" placeholder="ornek@gmail.com" style="flex:1 1 200px;width:auto" required><select id="inv-role" style="width:auto"><option value="member">Üye</option><option value="admin">Yönetici</option></select><button class="btn primary">Ekle</button></form>
@@ -634,6 +645,15 @@ async function viewTeam(main) {
     const p = prof(b.dataset.role);
     const { error } = await sb.from('profiles').update({ role: p.role === 'admin' ? 'member' : 'admin' }).eq('id', p.id);
     if (error) return fail(error); viewTeam(main);
+  });
+  $$('[data-pw]').forEach(b => b.onclick = async () => {
+    const p = prof(b.dataset.pw);
+    if (!await ask(`${p.full_name} için geçici bir şifre oluşturulsun mu? Eski şifresi çalışmaz olur.`, 'Sıfırla')) return;
+    b.disabled = true;
+    const { data, error } = await sb.functions.invoke('uye-yonet', { body: { action: 'reset_password', user_id: p.id } });
+    b.disabled = false;
+    if (error || data?.error) return fail(new Error(data?.error || (await error.context?.json?.().catch(() => null))?.error || error.message));
+    showSecret(`${p.full_name} için geçici şifre`, data.password, 'Bu şifreyi kişiye kendin ilet. Girişten sonra Profilim sayfasından kendi şifresini koysun. Bu pencere kapanınca şifre bir daha gösterilmez.');
   });
   $$('[data-act]').forEach(b => b.onclick = async () => {
     const p = prof(b.dataset.act);
@@ -749,6 +769,31 @@ async function viewCosts(main) {
       save(X, wb, 'tablolan_maliyet');
     } catch (e) { fail(e); }
   };
+}
+
+// ---------- Claude guide ----------
+const CLAUDE_EXAMPLES = [
+  'tablolan Supabase projesinde, Gerçek hikayelere şu hikayeyi ekle: … Kurallar tablosundaki hikaye kurallarına uy.',
+  'Durumu "Senaryo" olan gerçek hikayeleri listele, her birinin kancasını göster.',
+  'Metehan\'a "Ertuğrul hikayesinin seslendirmesi" görevini ata, bitiş tarihi cuma olsun.',
+  'Prompt kaydına bugünkü fal isteğini ekle: model …, prompt …, çıktı linki …, request ID ….',
+  'Muhasebeye ekle: bugün fal.ai için 10 USD kredi aldım, kur 42, kişisel cebimden ödedim, fiş yok.',
+  'Dönem stillerinden ROMANTIK-DENIZ kartını kullanarak Pelorus Jack hikayesi için bir görsel promptu yaz ve hikayenin AI prompt alanını güncelle.',
+];
+function viewClaude(main) {
+  main.innerHTML = `<div class="top"><div><h1>Claude ile kullanım</h1><p class="muted" style="margin:4px 0 0">Kendi Claude'unu panelin veritabanına bağlarsan, panele elle girmek yerine Claude'a söyleyerek kayıt ekletip güncelletebilirsin.</p></div></div>
+  <div class="grid g2">
+    <div class="card"><h2 style="margin-bottom:10px">Bağlanmak için</h2>
+      <ol style="margin:0;padding-left:20px;display:grid;gap:8px">
+        <li>Yönetici seni Supabase'deki <b>tablolan</b> ekibine davet eder (Supabase › Organization settings › Team › Invite, rol: <b>Developer</b>). Mailine gelen daveti kabul et.</li>
+        <li>claude.ai'de Ayarlar › Bağlayıcılar › <b>Supabase</b> › Bağlan. Giriş ekranında kendi mailinle devam et ve <b>tablolan</b> organizasyonunu seçip izin ver.</li>
+        <li>Claude'a yazarken "tablolan Supabase projesinde…" diye başla. Claude tabloları ve açıklamalarını kendisi okuyabiliyor.</li>
+      </ol>
+      <p class="muted" style="font-size:14px;margin-bottom:0">Claude'un yaptığı değişiklikler de kaydedilir; Son hareketler'de "Claude / sistem" olarak görünür. Silme gibi geri alınamaz işlerde Claude'dan önce ne yapacağını göstermesini iste.</p>
+    </div>
+    <div class="card"><h2 style="margin-bottom:10px">Örnek komutlar</h2>${CLAUDE_EXAMPLES.map((t, i) => `<div class="list-row"><div class="grow" style="font-size:14px">${esc(t)}</div><button class="btn small" data-cp="${i}">Kopyala</button></div>`).join('')}</div>
+  </div>`;
+  $$('[data-cp]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(CLAUDE_EXAMPLES[b.dataset.cp]); toast('Kopyalandı'); } catch { toast('Kopyalanamadı', true); } });
 }
 
 // ---------- option lists ----------
