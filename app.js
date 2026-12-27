@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, BUCKET, STATUSES, PRIORITIES, COLLECTIONS } from './config.js?v=20261227b';
+import { SUPABASE_URL, SUPABASE_KEY, BUCKET, STATUSES, PRIORITIES, COLLECTIONS } from './config.js?v=20261227c';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
@@ -244,7 +244,7 @@ function actRow(a) {
 function fieldLabel(table, k) {
   const c = collByTable(table);
   const f = c?.fields.find(f => f.name === k);
-  const base = { completed_at: 'bitiş zamanı', sifre: 'şifre', title: 'başlık', description: 'açıklama', status: 'durum', priority: 'öncelik', assignee_id: 'sorumlu', due_date: 'tarih', position: 'sıra', caption: 'açıklama', is_cover: 'kapak', tarih: 'tarih', saat: 'saat', platform: 'platform', video: 'video', hikaye_id: 'hikâye', durum: 'durum', sorumlu: 'sorumlu', link: 'link', izlenme: 'izlenme', notlar: 'not' };
+  const base = { completed_at: 'bitiş zamanı', sifre: 'şifre', title: 'başlık', description: 'açıklama', status: 'durum', priority: 'öncelik', assignee_id: 'sorumlu', due_date: 'tarih', position: 'sıra', caption: 'açıklama', is_cover: 'kapak', tarih: 'tarih', saat: 'saat', platform: 'platform', video: 'video', hikaye_id: 'hikâye', durum: 'durum', sorumlu: 'sorumlu', link: 'link', izlenme: 'izlenme', notlar: 'not', kontrol: 'kontrol listesi' };
   return f?.label || base[k] || k;
 }
 
@@ -340,7 +340,28 @@ function openTask(t, onSaved, preset = {}) {
 // ---------- paylaşım takvimi ----------
 const PLATFORMS = ['Instagram', 'TikTok', 'YouTube'];
 const PL_STATUS = ['Planlandı', 'Hazır', 'Paylaşıldı', 'İptal'];
-const plClass = d => ({ 'Planlandı': 'pl-plan', 'Hazır': 'pl-ready', 'Paylaşıldı': 'pl-done', 'İptal': 'pl-cancel' }[d] || '');
+const plClass = d => ({ 'Planlandı': 'pl-plan', 'Hazır': 'pl-plan', 'Paylaşıldı': 'pl-done', 'İptal': 'pl-cancel' }[d] || '');
+const KONTROL = [
+  ['ai', 'AI filtresi / etiketi eklendi'], ['kapak', 'Kapak konuldu'], ['aciklama', 'Açıklama yazıldı'],
+  ['hashtag', "Hashtag'ler eklendi"], ['muzik', 'Müzik eklendi, anlatımı bastırmıyor'], ['saat', 'Paylaşım saati doğru ayarlandı'],
+];
+const kDone = r => KONTROL.filter(([k]) => (r.kontrol || []).includes(k)).length;
+const kMissing = r => KONTROL.filter(([k]) => !(r.kontrol || []).includes(k)).map(([, l]) => l);
+// yeşil: paylaşıldı · kırmızı: saati geçti ya da bugün ve kontrol eksik · mavi: yapılacak
+function plState(r) {
+  if (r.durum === 'Paylaşıldı') return 'pl-done';
+  if (r.durum === 'İptal') return 'pl-cancel';
+  const due = parseDay(r.tarih); const [h, m] = (r.saat ? hhmm(r.saat) : '23:59').split(':').map(Number); due.setHours(h, m);
+  if (Date.now() > due.getTime() || (r.tarih === today() && kDone(r) < KONTROL.length)) return 'pl-late';
+  return 'pl-todo';
+}
+const kBadge = r => r.durum === 'Paylaşıldı' || r.durum === 'İptal' ? '' : ` · ✓ ${kDone(r)}/${KONTROL.length}`;
+// Paylaşıldı yaparken kontrol eksikse sor
+async function okToPublish(r, durum) {
+  if (durum !== 'Paylaşıldı' || r.durum === 'Paylaşıldı') return true;
+  const miss = kMissing(r);
+  return !miss.length || await ask(`Kontrol eksik: ${miss.join(', ')}. Yine de paylaşıldı olarak işaretlensin mi?`, 'Evet, işaretle');
+}
 const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const parseDay = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (s, n) => { const d = parseDay(s); d.setDate(d.getDate() + n); return isoDay(d); };
@@ -373,14 +394,14 @@ async function viewCalendar(main) {
       const { data, error } = await sb.from('paylasimlar').select('*').gte('tarih', CAL.week).lte('tarih', end).order('saat', { nullsFirst: true });
       if (error) throw error;
       const days = [...Array(7)].map((_, i) => addDays(CAL.week, i));
-      const card = r => `<button class="plcard ${plClass(r.durum)}" data-id="${r.id}"><b>${esc(r.video)}</b><span>${r.saat ? esc(hhmm(r.saat)) + ' · ' : ''}${esc(r.durum)}${r.sorumlu ? ' · ' + esc(prof(r.sorumlu)?.full_name?.split(' ')[0] || '') : ''}</span></button>`;
+      const card = r => `<button class="plcard ${plState(r)}" data-id="${r.id}" title="${esc(kMissing(r).length && r.durum !== 'Paylaşıldı' ? 'Eksik: ' + kMissing(r).join(', ') : '')}"><b>${esc(r.video)}</b><span>${r.saat ? esc(hhmm(r.saat)) + ' · ' : ''}${esc(r.durum)}${kBadge(r)}${r.sorumlu ? ' · ' + esc(prof(r.sorumlu)?.full_name?.split(' ')[0] || '') : ''}</span></button>`;
       body.innerHTML = `<div class="toolbar calnav"><button class="btn" id="w-prev">← Önceki hafta</button><button class="btn" id="w-now">Bu hafta</button><button class="btn" id="w-next">Sonraki hafta →</button>
         <b class="calrange">${fmtDate(CAL.week)} – ${fmtDate(end)}</b></div>
         <div class="calgrid"><div class="ch"></div>${PLATFORMS.map(p => `<div class="ch">${p}</div>`).join('')}
         ${days.map((d, i) => `<div class="cday ${d === today() ? 'today' : ''}"><b>${DAY_NAMES[i]}</b><span>${fmtDate(d)}</span></div>
           ${PLATFORMS.map(p => `<div class="ccell" data-day="${d}" data-plat="${p}"><i class="cplat">${p}</i>${data.filter(r => r.tarih === d && r.platform === p).map(card).join('')}<button class="cadd" data-add="${d}|${p}" aria-label="${fmtDate(d)} ${p} için ekle">+</button></div>`).join('')}`).join('')}
         </div>
-        <div class="legend">${PL_STATUS.map(x => `<span class="plcard ${plClass(x)} mini">${x}</span>`).join('')}<span class="muted">Hücredeki + ile o güne ekle, karta tıklayıp düzenle.</span></div>`;
+        <div class="legend"><span class="plcard pl-done mini">Paylaşıldı</span><span class="plcard pl-todo mini">Yapılacak</span><span class="plcard pl-late mini">Acil: saati geçti ya da bugün ve kontrol eksik</span><span class="plcard pl-cancel mini">İptal</span><span class="muted">✓ 4/6 = kontrol listesinden kaç madde tamam. Karta tıklayıp işaretle.</span></div>`;
       $('#w-prev', body).onclick = () => { CAL.week = addDays(CAL.week, -7); draw(); };
       $('#w-next', body).onclick = () => { CAL.week = addDays(CAL.week, 7); draw(); };
       $('#w-now', body).onclick = () => { CAL.week = mondayOf(today()); draw(); };
@@ -399,12 +420,13 @@ async function viewCalendar(main) {
         <select id="l-plat"><option value="">Tüm platformlar</option>${PLATFORMS.map(p => `<option ${p === CAL.plat ? 'selected' : ''}>${p}</option>`).join('')}</select>
         <select id="l-dur"><option value="">Tüm durumlar</option>${PL_STATUS.map(p => `<option ${p === CAL.dur ? 'selected' : ''}>${p}</option>`).join('')}</select>
         <span class="muted" style="align-self:center">${total} paylaşım · ${done} paylaşıldı</span></div>
-        <div class="tablewrap scroll"><table class="tbl caltbl"><thead><tr><th>Tarih</th><th>Saat</th><th>Platform</th><th>Video</th><th>Durum</th><th>Sorumlu</th><th>Link</th><th>İzlenme</th><th>Not</th></tr></thead><tbody>
+        <div class="tablewrap scroll"><table class="tbl caltbl"><thead><tr><th>Tarih</th><th>Saat</th><th>Platform</th><th>Video</th><th>Durum</th><th>Kontrol</th><th>Sorumlu</th><th>Link</th><th>İzlenme</th><th>Not</th></tr></thead><tbody>
         ${data.map(r => `<tr data-id="${r.id}"><td class="name">${fmtDate(r.tarih)}<br><small class="muted">${DAY_NAMES[(parseDay(r.tarih).getDay() + 6) % 7]}</small></td><td>${esc(hhmm(r.saat))}</td><td>${esc(r.platform)}</td>
           <td><b>${esc(r.video)}</b>${r.hikaye_id ? `<br><small class="muted">${esc(storyName(stories, r.hikaye_id))}</small>` : ''}</td>
-          <td><select data-dur="${r.id}" class="durs ${plClass(r.durum)}">${PL_STATUS.map(x => `<option ${x === r.durum ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+          <td><select data-dur="${r.id}" class="durs ${plState(r)}">${PL_STATUS.map(x => `<option ${x === r.durum ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+          <td title="${esc(kMissing(r).length ? 'Eksik: ' + kMissing(r).join(', ') : 'Hepsi tamam')}">${kDone(r)}/${KONTROL.length}</td>
           <td>${esc(prof(r.sorumlu)?.full_name || '')}</td><td>${/^https?:\/\//.test(r.link || '') ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">aç</a>` : ''}</td>
-          <td>${r.izlenme != null ? Number(r.izlenme).toLocaleString('tr-TR') : ''}</td><td class="note">${esc(r.notlar || '')}</td></tr>`).join('') || `<tr><td colspan="9" class="empty">Bu ay için paylaşım yok.</td></tr>`}
+          <td>${r.izlenme != null ? Number(r.izlenme).toLocaleString('tr-TR') : ''}</td><td class="note">${esc(r.notlar || '')}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">Bu ay için paylaşım yok.</td></tr>`}
         </tbody></table></div>
         <p class="muted" style="font-size:13px">Durumu tablodan değiştirebilirsin; satıra tıklayınca diğer alanlar açılır.</p>`;
       $('#l-month', body).onchange = e => { CAL.month = e.target.value || today().slice(0, 7); draw(); };
@@ -412,6 +434,8 @@ async function viewCalendar(main) {
       $('#l-dur', body).onchange = e => { CAL.dur = e.target.value; draw(); };
       $$('tr[data-id]', body).forEach(tr => tr.onclick = e => { if (e.target.closest('select,a')) return; openPost(data.find(r => r.id === tr.dataset.id), stories, draw); });
       $$('[data-dur]', body).forEach(sel => sel.onchange = async () => {
+        const row = data.find(r => r.id === sel.dataset.dur);
+        if (!await okToPublish(row, sel.value)) { sel.value = row.durum; return; }
         const { error } = await sb.from('paylasimlar').update({ durum: sel.value }).eq('id', sel.dataset.dur);
         if (error) return fail(error); toast('Durum güncellendi'); draw();
       });
@@ -427,7 +451,7 @@ async function viewCalendar(main) {
 
 function openPost(r, stories, onSaved, preset = {}) {
   const isNew = !r;
-  r = r || { tarih: preset.tarih || today(), saat: null, platform: null, video: '', hikaye_id: null, durum: 'Planlandı', sorumlu: null, link: '', izlenme: null, notlar: '' };
+  r = r || { tarih: preset.tarih || today(), saat: null, platform: null, video: '', hikaye_id: null, durum: 'Planlandı', sorumlu: null, link: '', izlenme: null, notlar: '', kontrol: [] };
   const plats = preset.platforms || PLATFORMS;
   const d = drawer(isNew ? 'Yeni paylaşım' : 'Paylaşım', `
     <form class="form" id="pf">
@@ -437,6 +461,9 @@ function openPost(r, stories, onSaved, preset = {}) {
       ${isNew ? `<div class="wide"><label>Platformlar</label><div class="checks">${PLATFORMS.map(p => `<label class="chk"><input type="checkbox" name="p-plat" value="${p}" ${plats.includes(p) ? 'checked' : ''}> ${p}</label>`).join('')}</div>
         <small class="muted">Seçtiğin her platform için ayrı satır açılır; durumları ayrı takip edilir.</small></div>`
       : `<div><label for="p-plat1">Platform</label><select id="p-plat1">${PLATFORMS.map(p => `<option ${p === r.platform ? 'selected' : ''}>${p}</option>`).join('')}</select></div>`}
+      <div class="wide klist"><label>Paylaşmadan önce kontrol <small class="muted" id="p-kc"></small></label>
+        ${KONTROL.map(([k, l]) => `<label class="chk kitem"><input type="checkbox" name="p-k" value="${k}" ${(r.kontrol || []).includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
+        ${isNew ? '' : '<small class="muted">İşaretler anında kaydedilir. Hepsi tamamlanınca durum kendiliğinden "Hazır" olur.</small>'}</div>
       <div><label for="p-durum">Durum</label><select id="p-durum">${PL_STATUS.map(x => `<option ${x === r.durum ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
       <div><label for="p-who">Sorumlu</label><select id="p-who"><option value="">Atanmamış</option>${S.profiles.filter(p => p.is_active).map(p => `<option value="${p.id}" ${p.id === r.sorumlu ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></div>
       <div class="wide"><label for="p-hik">Bağlı hikâye</label><select id="p-hik"><option value="">Yok</option>${stories.map(h => `<option value="${h.id}" ${h.id === r.hikaye_id ? 'selected' : ''}>${esc(storyName(stories, h.id))} (${esc(h.tur || '')})</option>`).join('')}</select></div>
@@ -444,13 +471,29 @@ function openPost(r, stories, onSaved, preset = {}) {
       <div><label for="p-izl">İzlenme</label><input id="p-izl" type="number" min="0" inputmode="numeric" value="${r.izlenme ?? ''}"></div>
       <div class="wide"><label for="p-not">Not</label><textarea id="p-not" style="min-height:70px">${esc(r.notlar || '')}</textarea></div>
     </form>`, `${isNew ? '' : '<button class="btn danger" id="p-del">Sil</button>'}<button class="btn primary" id="p-save">Kaydet</button>`);
+  const kVals = () => $$('[name=p-k]:checked', d).map(x => x.value);
+  const kCount = () => { $('#p-kc', d).textContent = `${kVals().length}/${KONTROL.length}`; };
+  kCount();
+  $$('[name=p-k]', d).forEach(cb => cb.onchange = async () => {
+    kCount();
+    if (isNew) return;
+    const patch = { kontrol: kVals() };
+    if (patch.kontrol.length === KONTROL.length && r.durum === 'Planlandı') { patch.durum = 'Hazır'; $('#p-durum', d).value = 'Hazır'; }
+    const { error } = await sb.from('paylasimlar').update(patch).eq('id', r.id);
+    if (error) { cb.checked = !cb.checked; kCount(); return fail(error); }
+    Object.assign(r, patch); onSaved?.();
+    if (patch.durum) toast('Kontrol tamam, durum Hazır yapıldı');
+  });
   $('#p-save', d).onclick = async () => {
     const izl = $('#p-izl', d).value;
     const base = {
       video: $('#p-video', d).value.trim(), tarih: $('#p-tarih', d).value, saat: $('#p-saat', d).value || null,
       durum: $('#p-durum', d).value, sorumlu: $('#p-who', d).value || null, hikaye_id: $('#p-hik', d).value || null,
       link: $('#p-link', d).value.trim() || null, izlenme: izl === '' ? null : Math.max(0, Math.round(+izl)), notlar: $('#p-not', d).value.trim() || null,
+      kontrol: kVals(),
     };
+    if (base.durum === 'Planlandı' && base.kontrol.length === KONTROL.length) base.durum = 'Hazır';
+    if (!await okToPublish({ ...r, kontrol: base.kontrol }, base.durum)) return;
     if (!base.video) return toast('Video adını yaz.', true);
     if (!base.tarih) return toast('Tarih seç.', true);
     let q;
@@ -474,8 +517,8 @@ function openPost(r, stories, onSaved, preset = {}) {
 function calSheet(X, rows, stories) {
   return X.utils.json_to_sheet(rows.map(r => ({
     'Tarih': fmtDate(r.tarih), 'Gün': DAY_NAMES[(parseDay(r.tarih).getDay() + 6) % 7], 'Saat': hhmm(r.saat), 'Platform': r.platform, 'Video': r.video,
-    'Durum': r.durum, 'Sorumlu': prof(r.sorumlu)?.full_name || '', 'Hikâye': storyName(stories, r.hikaye_id), 'Link': r.link || '', 'İzlenme': r.izlenme ?? '', 'Not': r.notlar || '',
-  })), { header: ['Tarih', 'Gün', 'Saat', 'Platform', 'Video', 'Durum', 'Sorumlu', 'Hikâye', 'Link', 'İzlenme', 'Not'] });
+    'Durum': r.durum, 'Kontrol': `${kDone(r)}/${KONTROL.length}`, 'Eksik kontroller': r.durum === 'Paylaşıldı' ? '' : kMissing(r).join(', '), 'Sorumlu': prof(r.sorumlu)?.full_name || '', 'Hikâye': storyName(stories, r.hikaye_id), 'Link': r.link || '', 'İzlenme': r.izlenme ?? '', 'Not': r.notlar || '',
+  })), { header: ['Tarih', 'Gün', 'Saat', 'Platform', 'Video', 'Durum', 'Kontrol', 'Eksik kontroller', 'Sorumlu', 'Hikâye', 'Link', 'İzlenme', 'Not'] });
 }
 async function exportCalendar() {
   try {
